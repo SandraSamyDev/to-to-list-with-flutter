@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import 'vibe_board_screen.dart';
@@ -22,11 +24,13 @@ class _PomodoroScreenState extends State<PomodoroScreen> {
   );
 
   int _remainingSeconds = 25 * 60;
+  int _sessionPlannedMinutes = 25;
   Timer? _timer;
   bool _isRunning = false;
 
   String? _selectedTask;
   late List<String> _taskList;
+  Map<String, String> _taskTitleToDocId = {};
 
   @override
   void initState() {
@@ -35,6 +39,44 @@ class _PomodoroScreenState extends State<PomodoroScreen> {
     if (_taskList.isNotEmpty) {
       _selectedTask = _taskList.first;
     }
+    _loadTaskDocsFromFirestore();
+  }
+
+  Future<void> _loadTaskDocsFromFirestore() async {
+    try {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null) return;
+
+      final snap = await FirebaseFirestore.instance
+          .collection('tasks')
+          .where('userId', isEqualTo: uid)
+          .get();
+
+      final Map<String, String> mapping = {};
+      final List<String> loadedTitles = [];
+
+      for (final doc in snap.docs) {
+        final data = doc.data();
+        final title = data['title']?.toString() ?? '';
+        if (title.isNotEmpty) {
+          mapping[title] = doc.id;
+          if (!loadedTitles.contains(title)) {
+            loadedTitles.add(title);
+          }
+        }
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _taskTitleToDocId = mapping;
+        if (loadedTitles.isNotEmpty) {
+          _taskList = loadedTitles;
+          if (_selectedTask == null || !_taskList.contains(_selectedTask)) {
+            _selectedTask = _taskList.first;
+          }
+        }
+      });
+    } catch (_) {}
   }
 
   @override
@@ -49,11 +91,75 @@ class _PomodoroScreenState extends State<PomodoroScreen> {
     if (_isRunning) return;
     int hours = int.tryParse(_hoursController.text) ?? 0;
     int minutes = int.tryParse(_minutesController.text) ?? 0;
+    if (hours < 0) hours = 0;
+    if (minutes < 0) minutes = 0;
 
     setState(() {
       _remainingSeconds = (hours * 3600) + (minutes * 60);
       if (_remainingSeconds <= 0) _remainingSeconds = 25 * 60;
+      _sessionPlannedMinutes = (_remainingSeconds / 60).ceil();
+      if (_sessionPlannedMinutes < 1) _sessionPlannedMinutes = 1;
     });
+  }
+
+  Future<void> _recordFocusAndPromptDone() async {
+    final taskTitle = _selectedTask;
+    final docId = taskTitle != null ? _taskTitleToDocId[taskTitle] : null;
+    final addedMinutes = _sessionPlannedMinutes;
+
+    if (docId != null) {
+      try {
+        await FirebaseFirestore.instance.collection('tasks').doc(docId).update({
+          'focusMinutes': FieldValue.increment(addedMinutes),
+          'lastFocusedAt': Timestamp.now(),
+        });
+      } catch (_) {}
+    }
+
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Great job! Logged $addedMinutes min focus 🎉')),
+    );
+
+    if (taskTitle != null && docId != null) {
+      final markDone = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          title: const Text(
+            'Session Completed! 🌸',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+          content: Text('Did you finish "$taskTitle"? Mark it as completed?'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Not Yet'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFFF758F),
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Yes, Done ✨'),
+            ),
+          ],
+        ),
+      );
+
+      if (markDone == true) {
+        try {
+          await FirebaseFirestore.instance
+              .collection('tasks')
+              .doc(docId)
+              .update({'isDone': true});
+        } catch (_) {}
+      }
+    }
   }
 
   void _toggleTimer() {
@@ -74,11 +180,7 @@ class _PomodoroScreenState extends State<PomodoroScreen> {
           setState(() {
             _isRunning = false;
           });
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Great job! Focus session completed 🎉'),
-            ),
-          );
+          _recordFocusAndPromptDone();
         }
       });
     }
