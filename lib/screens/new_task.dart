@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
+typedef SubTaskEntry = Map<String, dynamic>;
+
 class NewTask extends StatefulWidget {
   const NewTask({super.key});
 
@@ -12,12 +14,14 @@ class NewTask extends StatefulWidget {
 class _NewTaskState extends State<NewTask> {
   final TextEditingController titleController = TextEditingController();
   final TextEditingController descriptionController = TextEditingController();
+  final TextEditingController subTaskController = TextEditingController();
 
   String selectedCategory = 'Study 📚';
   String selectedPriority = 'Medium ⚡';
   DateTime? selectedDate;
   TimeOfDay? selectedTime;
   bool isSaving = false;
+  final List<SubTaskEntry> subTasks = <SubTaskEntry>[];
 
   final List<String> categories = [
     'Study 📚',
@@ -34,7 +38,17 @@ class _NewTaskState extends State<NewTask> {
   void dispose() {
     titleController.dispose();
     descriptionController.dispose();
+    subTaskController.dispose();
     super.dispose();
+  }
+
+  void _addSubTask() {
+    final text = subTaskController.text.trim();
+    if (text.isEmpty) return;
+    setState(() {
+      subTasks.add({'title': text, 'isDone': false});
+      subTaskController.clear();
+    });
   }
 
   Future<void> _pickDate() async {
@@ -81,7 +95,7 @@ class _NewTaskState extends State<NewTask> {
     try {
       User? user = FirebaseAuth.instance.currentUser;
       if (user != null) {
-        // حفظ التاسك في الفايربيز
+        // حفظ التاسك في الفايربيز مع إضافة حقل focusMinutes وحقل subTasks
         await FirebaseFirestore.instance.collection('tasks').add({
           'title': titleController.text.trim(),
           'description': descriptionController.text.trim(),
@@ -94,6 +108,8 @@ class _NewTaskState extends State<NewTask> {
           'userId': user.uid,
           'createdAt': Timestamp.now(),
           'isDone': false,
+          'focusMinutes': 0,
+          'subTasks': subTasks,
         });
       }
 
@@ -188,6 +204,94 @@ class _NewTaskState extends State<NewTask> {
                   ),
                 ),
               ),
+              const SizedBox(height: 20),
+
+              const Text(
+                "Sub-tasks / Checklist (Optional) ✅",
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF6B4F4F),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: subTaskController,
+                      onSubmitted: (_) => _addSubTask(),
+                      decoration: InputDecoration(
+                        hintText: "Add a sub-task step...",
+                        filled: true,
+                        fillColor: Colors.white,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(15),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    onPressed: _addSubTask,
+                    icon: const Icon(
+                      Icons.add_circle,
+                      color: Color(0xFFFF758F),
+                      size: 32,
+                    ),
+                  ),
+                ],
+              ),
+              if (subTasks.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(15),
+                  ),
+                  child: Column(
+                    children: List.generate(subTasks.length, (index) {
+                      final item = subTasks[index];
+                      return Row(
+                        children: [
+                          Checkbox(
+                            value: item['isDone'] == true,
+                            activeColor: const Color(0xFFFF758F),
+                            onChanged: (val) {
+                              setState(() {
+                                subTasks[index]['isDone'] = val ?? false;
+                              });
+                            },
+                          ),
+                          Expanded(
+                            child: Text(
+                              item['title']?.toString() ?? '',
+                              style: TextStyle(
+                                decoration: item['isDone'] == true
+                                    ? TextDecoration.lineThrough
+                                    : null,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(
+                              Icons.close,
+                              size: 18,
+                              color: Colors.redAccent,
+                            ),
+                            onPressed: () {
+                              setState(() {
+                                subTasks.removeAt(index);
+                              });
+                            },
+                          ),
+                        ],
+                      );
+                    }),
+                  ),
+                ),
+              ],
               const SizedBox(height: 20),
 
               const Text(

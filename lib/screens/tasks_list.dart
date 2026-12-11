@@ -6,6 +6,10 @@ import 'vibe_board_screen.dart';
 import 'new_task.dart';
 import 'login.dart';
 import 'pomodoro_screen.dart';
+import 'profile_badges_screen.dart';
+import '../lib/smart_reminders_service.dart';
+
+typedef SubTaskMap = Map<String, dynamic>;
 
 class TasksListScreen extends StatefulWidget {
   const TasksListScreen({super.key});
@@ -28,6 +32,60 @@ class _TasksListScreenState extends State<TasksListScreen> {
     'Shopping 🛍️',
     'Events 🎈',
   ];
+
+  void _showAddSubTaskDialog(
+    BuildContext context,
+    String docId,
+    List<SubTaskMap> currentSubTasks,
+  ) {
+    final TextEditingController subController = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          title: const Text(
+            "Add Sub-task ✅",
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+          content: TextField(
+            controller: subController,
+            autofocus: true,
+            decoration: const InputDecoration(
+              hintText: "Enter sub-task step...",
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text("Cancel"),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFFF758F),
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () async {
+                final text = subController.text.trim();
+                if (text.isNotEmpty) {
+                  final updated = List<SubTaskMap>.from(currentSubTasks);
+                  updated.add({'title': text, 'isDone': false});
+                  await FirebaseFirestore.instance
+                      .collection('tasks')
+                      .doc(docId)
+                      .update({'subTasks': updated});
+                }
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+              child: const Text("Add ✨"),
+            ),
+          ],
+        );
+      },
+    );
+  }
 
   void _showEditBottomSheet(
     BuildContext context,
@@ -251,6 +309,40 @@ class _TasksListScreenState extends State<TasksListScreen> {
             },
           ),
           IconButton(
+            icon: const Icon(Icons.emoji_events, color: Colors.white),
+            tooltip: 'Profile & Badges',
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const ProfileBadgesScreen(),
+                ),
+              );
+            },
+          ),
+          IconButton(
+            icon: const Icon(
+              Icons.notifications_active_outlined,
+              color: Colors.white,
+            ),
+            tooltip: 'Smart Reminder',
+            onPressed: () async {
+              final count = await SmartRemindersService.instance
+                  .triggerPendingTasksSmartReminder();
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      count > 0
+                          ? "Smart reminder sent for $count pending task(s) 🔔"
+                          : "All tasks are done! Reminder sent ✨",
+                    ),
+                  ),
+                );
+              }
+            },
+          ),
+          IconButton(
             icon: const Icon(Icons.logout_rounded, color: Colors.white),
             onPressed: () async {
               await FirebaseAuth.instance.signOut();
@@ -453,6 +545,15 @@ class _TasksListScreenState extends State<TasksListScreen> {
                                 String priority = taskData['priority'] ?? '';
                                 String date = taskData['date'] ?? '';
                                 String time = taskData['time'] ?? '';
+                                int focusMinutes =
+                                    (taskData['focusMinutes'] as num?)
+                                        ?.toInt() ??
+                                    0;
+                                List<SubTaskMap> subTasks =
+                                    (taskData['subTasks'] as List<dynamic>? ??
+                                            [])
+                                        .map((e) => SubTaskMap.from(e as Map))
+                                        .toList();
 
                                 return AnimatedContainer(
                                   duration: const Duration(milliseconds: 300),
@@ -583,7 +684,120 @@ class _TasksListScreenState extends State<TasksListScreen> {
                                                     MaterialTapTargetSize
                                                         .shrinkWrap,
                                               ),
+                                            if (focusMinutes > 0)
+                                              Chip(
+                                                label: Text(
+                                                  "⏱️ $focusMinutes min",
+                                                  style: const TextStyle(
+                                                    fontSize: 10,
+                                                    color: Color(0xFF6B4F4F),
+                                                  ),
+                                                ),
+                                                backgroundColor: const Color(
+                                                  0xFFFFE4EC,
+                                                ),
+                                                padding: EdgeInsets.zero,
+                                                materialTapTargetSize:
+                                                    MaterialTapTargetSize
+                                                        .shrinkWrap,
+                                              ),
                                           ],
+                                        ),
+                                        if (subTasks.isNotEmpty) ...[
+                                          const SizedBox(height: 8),
+                                          ...List.generate(subTasks.length, (
+                                            subIdx,
+                                          ) {
+                                            final sub = subTasks[subIdx];
+                                            final subDone =
+                                                sub['isDone'] == true;
+                                            return InkWell(
+                                              onTap: () async {
+                                                final updated =
+                                                    List<SubTaskMap>.from(
+                                                      subTasks,
+                                                    );
+                                                updated[subIdx]['isDone'] =
+                                                    !subDone;
+                                                await FirebaseFirestore.instance
+                                                    .collection('tasks')
+                                                    .doc(docId)
+                                                    .update({
+                                                      'subTasks': updated,
+                                                    });
+                                              },
+                                              child: Padding(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      vertical: 2,
+                                                    ),
+                                                child: Row(
+                                                  children: [
+                                                    Icon(
+                                                      subDone
+                                                          ? Icons.check_box
+                                                          : Icons
+                                                                .check_box_outline_blank,
+                                                      size: 16,
+                                                      color: const Color(
+                                                        0xFFFF758F,
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 6),
+                                                    Expanded(
+                                                      child: Text(
+                                                        sub['title']
+                                                                ?.toString() ??
+                                                            '',
+                                                        style: TextStyle(
+                                                          fontSize: 12,
+                                                          decoration: subDone
+                                                              ? TextDecoration
+                                                                    .lineThrough
+                                                              : null,
+                                                          color: subDone
+                                                              ? Colors.grey
+                                                              : const Color(
+                                                                  0xFF6B4F4F,
+                                                                ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            );
+                                          }),
+                                        ],
+                                        Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: TextButton.icon(
+                                            style: TextButton.styleFrom(
+                                              padding: EdgeInsets.zero,
+                                              minimumSize: const Size(0, 28),
+                                              tapTargetSize:
+                                                  MaterialTapTargetSize
+                                                      .shrinkWrap,
+                                            ),
+                                            onPressed: () =>
+                                                _showAddSubTaskDialog(
+                                                  context,
+                                                  docId,
+                                                  subTasks,
+                                                ),
+                                            icon: const Icon(
+                                              Icons.add_task,
+                                              size: 14,
+                                              color: Color(0xFFFF758F),
+                                            ),
+                                            label: const Text(
+                                              "Add sub-task",
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                color: Color(0xFFFF758F),
+                                              ),
+                                            ),
+                                          ),
                                         ),
                                       ],
                                     ),
